@@ -66,6 +66,28 @@ class VectorStore:
             metadatas=item_dict["metadatas"]
         )
 
+    def upsert(self, item: Union[Document, Corpus, List[Document]]):
+        """Insert documents or update existing documents with matching IDs."""
+        if isinstance(item, Document):
+            item = Corpus([item])
+        elif isinstance(item, list):
+            if not all(isinstance(doc, Document) for doc in item):
+                raise TypeError("List must contain Document objects only.")
+            item = Corpus(item)
+        elif not isinstance(item, Corpus):
+            raise TypeError("item must be Document, Corpus, or List[Document].")
+
+        item_dict = item.to_dict()
+        self._collection.upsert(
+            documents=item_dict["contents"],
+            ids=item_dict["ids"],
+            metadatas=item_dict["metadatas"],
+        )
+
+    def count(self) -> int:
+        """Return the number of indexed documents."""
+        return self._collection.count()
+
     def query(self, query_texts: str | List[str], n_results: int = 3,
               where: Optional[Dict[str, Any]] = None,
               where_document: Optional[Dict[str, Any]] = None) -> QueryResult:
@@ -73,7 +95,7 @@ class VectorStore:
         Perform semantic similarity search against stored documents.
         
         This method finds documents that are semantically similar to the query
-        text using vector embeddings. Results are ranked by cosine similarity
+        text using vector embeddings. Results are ranked by vector distance
         and can be filtered using metadata or document content conditions.
         
         Args:
@@ -135,7 +157,7 @@ class VectorStore:
             ids=ids,
             where=where,
             limit=limit,
-            include=['documents', 'distances', 'metadatas']
+            include=['documents', 'metadatas']
         )
 
 class VectorStoreManager:
@@ -154,54 +176,72 @@ class VectorStoreManager:
     - Store lifecycle management (create, get, delete)
     """
 
-    def __init__(self, openai_api_key: str, persist_path: Optional[str] = None):
+    def __init__(
+        self,
+        openai_api_key: Optional[str] = None,
+        persist_path: Optional[str] = None,
+        api_base: Optional[str] = None,
+        embedding_function: Optional[EmbeddingFunction] = None,
+        space: str = "l2",
+    ):
         # In-memory by default; pass persist_path to keep stores on disk between sessions.
         self.chroma_client = (
             chromadb.PersistentClient(path=persist_path) if persist_path else chromadb.Client()
         )
-        self.embedding_function = self._create_embedding_function(openai_api_key)
-
-    def _create_embedding_function(self, api_key: str) -> EmbeddingFunction:
-        embeddings_fn = embedding_functions.OpenAIEmbeddingFunction(
-            api_key=api_key
+        self.embedding_function = embedding_function or self._create_embedding_function(
+            openai_api_key,
+            api_base,
         )
-        return embeddings_fn
+        self.space = space
+
+    def _create_embedding_function(
+        self,
+        api_key: Optional[str],
+        api_base: Optional[str],
+    ) -> EmbeddingFunction:
+        options: Dict[str, Any] = {"api_base": api_base}
+        if api_key:
+            options["api_key"] = api_key
+        else:
+            options["api_key_env_var"] = "OPENAI_API_KEY"
+        return embedding_functions.OpenAIEmbeddingFunction(**options)
 
     def __repr__(self):
         return f"VectorStoreManager():{self.chroma_client}"
 
     def get_store(self, name: str) -> Optional[VectorStore]:
         try:
-            chroma_collection = self.chroma_client.get_collection(name)
+            chroma_collection = self.chroma_client.get_collection(
+                name,
+                embedding_function=self.embedding_function,
+            )
             return VectorStore(chroma_collection)
-        except Exception:
+        except chromadb.errors.NotFoundError:
             return None
 
     def create_store(self, store_name: str, force: bool = False) -> VectorStore:
         if force:
             self.delete_store(store_name)
 
-        try:
-            chroma_collection = self.chroma_client.create_collection(
-                name=store_name,
-                embedding_function=self.embedding_function
-            )
-        except Exception as e:
-            print(f"Pass `force=True` or use `get_or_create_store` method")
-
+        chroma_collection = self.chroma_client.create_collection(
+            name=store_name,
+            embedding_function=self.embedding_function,
+            metadata={"hnsw:space": self.space},
+        )
         return VectorStore(chroma_collection)
 
     def get_or_create_store(self, store_name: str) -> VectorStore:
         chroma_collection = self.chroma_client.get_or_create_collection(
             name=store_name,
-            embedding_function=self.embedding_function
+            embedding_function=self.embedding_function,
+            metadata={"hnsw:space": self.space},
         )
         return VectorStore(chroma_collection)
 
     def delete_store(self, store_name: str):
         try:
             self.chroma_client.delete_collection(name=store_name)
-        except Exception:
+        except chromadb.errors.NotFoundError:
             pass  # Store doesn't exist yet
 
 

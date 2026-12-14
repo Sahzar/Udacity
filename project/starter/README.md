@@ -38,7 +38,7 @@ Required Tools to Implement:
 ## Requirements
 
 ### Environment Setup
-Create a `.env` file in `project/starter` (copy `.env.example` from the repo root) with:
+Create a `.env` file in `project/starter` with your own API credentials:
 ```
 OPENAI_API_KEY="voc-..."          # the voc- key from the classroom's Cloud Resources panel
 OPENAI_BASE_URL="https://openai.vocareum.com/v1"
@@ -67,12 +67,26 @@ project/
 
 ## Getting Started
 
-1. Create and activate a virtual environment
+1. Use Python 3.11 or later and create/activate a virtual environment
 2. `pip install -r requirements.txt`
 3. Set up your `.env` file in `project/starter`
 4. Run both notebooks from `project/starter`, in order:
    - Part 1 builds the vector database in `chromadb/` with a collection named `udaplay`
    - Part 2 loads that same path and collection, so keep both names and the embedding function unchanged, and don't delete `chromadb/`
+
+The notebook implementations use `lib/udaplay.py` and the reusable
+`VectorStoreManager` in `lib/vector_db.py`. Part 1 indexes all game JSON files
+with an idempotent upsert. Part 2 runs retrieval, evaluation, local/web evidence
+selection, and report generation as explicit state-machine steps. It searches
+Tavily when a match is missing, weak, or time-sensitive, and returns a
+structured answer with confidence and source citations. Conversation history
+is kept in memory per `session_id` for the lifetime of the agent instance.
+
+Run the offline workflow tests from `project/starter` with:
+
+```shell
+python -m unittest discover -s tests
+```
 
 ## Testing Your Implementation
 
