@@ -427,19 +427,26 @@ class UdaPlayAgent:
             if previous_questions and is_follow_up
             else question
         )
-        return {
-            "retrieval_query": retrieval_query,
-            "retrieved_docs": self.retrieve_game(retrieval_query),
-        }
+        retrieved_docs = self.retrieve_game(retrieval_query)
+        print(f"Retrieved {len(retrieved_docs)} local record(s).")
+        for result in retrieved_docs:
+            title = (result.get("metadata") or {}).get("Name", result.get("id"))
+            print(f"  - {title} (distance={result.get('distance')})")
+        return {"retrieval_query": retrieval_query, "retrieved_docs": retrieved_docs}
 
     def _evaluate_step(self, state: UdaPlayState) -> dict[str, Any]:
-        return {
-            "assessment": self.evaluate_retrieval(
-                state["user_query"],
-                state["retrieved_docs"],
-                context_query=state["retrieval_query"],
-            )
-        }
+        assessment = self.evaluate_retrieval(
+            state["user_query"],
+            state["retrieved_docs"],
+            context_query=state["retrieval_query"],
+        )
+        print(
+            "Retrieval evaluation: "
+            f"useful={assessment.useful}, "
+            f"confidence={assessment.confidence:.2f}, "
+            f"reason={assessment.reason}"
+        )
+        return {"assessment": assessment}
 
     def _prepare_local_evidence_step(self, state: UdaPlayState) -> dict[str, Any]:
         assessment = state["assessment"]
@@ -469,6 +476,10 @@ class UdaPlayAgent:
             raise RuntimeError(
                 "Retrieval evaluation accepted a result but found no source record."
             )
+        print(
+            "Using local source(s): "
+            + ", ".join(source.source for source in sources)
+        )
         return {
             "context_items": context_items,
             "sources": sources,
@@ -476,6 +487,7 @@ class UdaPlayAgent:
         }
 
     def _web_search_step(self, state: UdaPlayState) -> dict[str, Any]:
+        print("Local results are insufficient; searching the web with Tavily.")
         web_results = self.game_web_search(state["user_query"])
         sources: list[SourceCitation] = []
         context_items: list[dict[str, str]] = []
@@ -492,6 +504,9 @@ class UdaPlayAgent:
             context_items.append(
                 {"source_id": source_id, "content": result["content"]}
             )
+        print(f"Tavily returned {len(web_results)} result(s).")
+        for source in sources:
+            print(f"  - {source.title}: {source.url}")
         return {
             "web_results": web_results,
             "context_items": context_items,
@@ -596,7 +611,10 @@ class UdaPlayAgent:
             raise ValueError("The language model did not cite any available sources.")
         cited_in_answer = set(re.findall(r"\[(S\d+)\]", answer))
         if sources and not cited_in_answer:
-            raise ValueError("The language model answer is missing inline citations.")
+            answer = f"{answer.rstrip()} " + "".join(
+                f"[{citation_id}]" for citation_id in citation_ids
+            )
+            cited_in_answer = set(re.findall(r"\[(S\d+)\]", answer))
         if not cited_in_answer.issubset(set(citation_ids)):
             raise ValueError("Inline citations do not match the cited source list.")
         if not sources:

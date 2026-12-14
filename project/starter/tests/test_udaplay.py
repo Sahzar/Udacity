@@ -57,8 +57,9 @@ class FakeTavily:
 
 
 class FakeOpenAI:
-    def __init__(self):
+    def __init__(self, include_inline_citations=True):
         self.messages = []
+        self.include_inline_citations = include_inline_citations
 
     @property
     def chat(self):
@@ -74,12 +75,15 @@ class FakeOpenAI:
         source_id = "S1" if '"source_id": "S1"' in user_content else None
         is_web = "rockstargames.com" in user_content
         citations = [source_id] if source_id else []
+        answer = (
+            "Rockstar Games is working on projects announced on its Newswire"
+            if is_web
+            else "Rockstar Games published Grand Theft Auto: San Andreas"
+        )
+        if source_id and self.include_inline_citations:
+            answer += " [S1]"
         response = {
-            "answer": (
-                "Rockstar Games is working on projects announced on its Newswire [S1]."
-                if is_web
-                else "Rockstar Games published Grand Theft Auto: San Andreas [S1]."
-            ),
+            "answer": answer,
             "confidence": "high" if source_id else "low",
             "citation_ids": citations,
         }
@@ -195,6 +199,14 @@ class UdaPlayAgentTests(unittest.TestCase):
         self.assertIn("[S1]", report.answer)
         self.assertIn("games/002.json", report.to_markdown())
         self.assertEqual(report.to_dict()["confidence"], "high")
+
+    def test_report_adds_inline_citation_when_model_omits_it(self):
+        self.agent.openai_client = FakeOpenAI(include_inline_citations=False)
+
+        report = self.agent.ask("Who published GTA San Andreas?")
+
+        self.assertIn("[S1]", report.answer)
+        self.assertIn("[S1]", report.to_markdown())
 
     def test_build_index_upserts_all_fifteen_game_records(self):
         collection = FakeIndexedCollection()
